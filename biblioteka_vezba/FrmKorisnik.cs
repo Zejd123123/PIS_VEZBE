@@ -86,6 +86,32 @@ namespace biblioteka_vezba
             }
         }
 
+        // status poslednjeg zahteva za odobrenje: "na_cekanju", "odobren", "odbijen",
+        // ili null ako nema aktivnog zahteva (nema nijednog ili je poslednji vec iskoriscen)
+        public static string StatusZahteva(int korisnikId, out int zahtevId)
+        {
+            zahtevId = 0;
+
+            using (var conn = new MySqlConnection(Db.ConnStr))
+            using (var cmd = new MySqlCommand(
+                "SELECT id, status FROM zahtevi WHERE korisnik_id = @korisnik ORDER BY id DESC LIMIT 1", conn))
+            {
+                cmd.Parameters.AddWithValue("@korisnik", korisnikId);
+                conn.Open();
+
+                using (var r = cmd.ExecuteReader())
+                {
+                    if (!r.Read()) return null;
+
+                    string status = r.GetString("status");
+                    if (status == "iskorisceno") return null;
+
+                    zahtevId = r.GetInt32("id");
+                    return status;
+                }
+            }
+        }
+
         // ------------------------------------------------------------------
         // IZGLED
         // ------------------------------------------------------------------
@@ -477,17 +503,47 @@ namespace biblioteka_vezba
             int knjigaId = Convert.ToInt32(dgvKnjige.CurrentRow.Cells["id"].Value);
             string naslov = Convert.ToString(dgvKnjige.CurrentRow.Cells["Naslov"].Value);
 
+            // id odobrenog zahteva koji ce se potrositi ovom pozajmicom (0 = nema ga)
+            int zahtevZaIskoriscenje = 0;
+
             try
             {
                 // 1) provera kasnjenja
                 int kasnjenja = BrojKasnjenja(Sesija.Id);
                 if (kasnjenja >= MaxKasnjenja)
                 {
-                    MessageBox.Show(
-                        "Ne možeš da pozajmiš knjigu jer si kasnio sa vraćanjem " + kasnjenja +
-                        " puta, a dozvoljeno je manje od " + MaxKasnjenja + ".\n\nObrati se bibliotekaru.",
-                        "Pozajmljivanje blokirano", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
+                    int zahtevId;
+                    string statusZahteva = StatusZahteva(Sesija.Id, out zahtevId);
+
+                    if (statusZahteva == "odobren")
+                    {
+                        // admin je odobrio jednu pozajmicu, nastavlja se dalje
+                        zahtevZaIskoriscenje = zahtevId;
+                    }
+                    else if (statusZahteva == "na_cekanju")
+                    {
+                        MessageBox.Show(
+                            "Blokiran si zbog kašnjenja (" + kasnjenja + " puta), a tvoj zahtev je već poslat.\n\n" +
+                            "Pozajmljivanje je moguće kad ga admin odobri.",
+                            "Zahtev čeka odobrenje", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    else
+                    {
+                        string uvod = statusZahteva == "odbijen"
+                            ? "Admin je odbio tvoj prethodni zahtev.\n\n"
+                            : "";
+
+                        var odgovor = MessageBox.Show(
+                            uvod + "Blokiran si zbog kašnjenja sa vraćanjem (" + kasnjenja + " puta, limit je " + MaxKasnjenja + ").\n\n" +
+                            "Da li želiš da pošalješ zahtev adminu da ti odobri pozajmicu?",
+                            "Pozajmljivanje blokirano", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+
+                        if (odgovor == DialogResult.Yes)
+                            PosaljiZahtev();
+
+                        return;
+                    }
                 }
 
                 // 2) provera da isti korisnik vec nema ovu knjigu kod sebe
@@ -534,9 +590,17 @@ namespace biblioteka_vezba
                 }
 
                 if (upisano == 0)
+                {
                     MessageBox.Show("Knjiga više nije dostupna.");
+                }
                 else
+                {
+                    // odobrenje važi za jednu pozajmicu, pa se ovde troši
+                    if (zahtevZaIskoriscenje > 0)
+                        IskoristiZahtev(zahtevZaIskoriscenje);
+
                     MessageBox.Show("Pozajmljeno. Rok za vraćanje je 14 dana.");
+                }
 
                 UcitajKnjige();
                 UcitajMoje();
@@ -544,6 +608,34 @@ namespace biblioteka_vezba
             catch (MySqlException ex)
             {
                 MessageBox.Show("Greška sa bazom: " + ex.Message);
+            }
+        }
+
+        private void PosaljiZahtev()
+        {
+            using (var conn = new MySqlConnection(Db.ConnStr))
+            using (var cmd = new MySqlCommand(
+                "INSERT INTO zahtevi (korisnik_id, status) VALUES (@korisnik, 'na_cekanju')", conn))
+            {
+                cmd.Parameters.AddWithValue("@korisnik", Sesija.Id);
+                conn.Open();
+                cmd.ExecuteNonQuery();
+            }
+
+            MessageBox.Show(
+                "Zahtev je poslat adminu. Kad ga odobri, moći ćeš da pozajmiš jednu knjigu.",
+                "Zahtev poslat", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void IskoristiZahtev(int zahtevId)
+        {
+            using (var conn = new MySqlConnection(Db.ConnStr))
+            using (var cmd = new MySqlCommand(
+                "UPDATE zahtevi SET status = 'iskorisceno' WHERE id = @id AND status = 'odobren'", conn))
+            {
+                cmd.Parameters.AddWithValue("@id", zahtevId);
+                conn.Open();
+                cmd.ExecuteNonQuery();
             }
         }
 
@@ -759,8 +851,29 @@ namespace biblioteka_vezba
 
                 if (kasnjenja >= FrmKorisnik.MaxKasnjenja)
                 {
-                    tekst += "  –  pozajmljivanje je blokirano";
-                    _sazetak.ForeColor = Color.Firebrick;
+                    int zahtevId;
+                    string zahtev = FrmKorisnik.StatusZahteva(Sesija.Id, out zahtevId);
+
+                    if (zahtev == "odobren")
+                    {
+                        tekst += "  –  admin je odobrio jednu pozajmicu";
+                        _sazetak.ForeColor = Color.FromArgb(30, 110, 60);
+                    }
+                    else if (zahtev == "na_cekanju")
+                    {
+                        tekst += "  –  blokirano, zahtev čeka odobrenje";
+                        _sazetak.ForeColor = Color.Firebrick;
+                    }
+                    else if (zahtev == "odbijen")
+                    {
+                        tekst += "  –  blokirano, zahtev je odbijen";
+                        _sazetak.ForeColor = Color.Firebrick;
+                    }
+                    else
+                    {
+                        tekst += "  –  pozajmljivanje je blokirano";
+                        _sazetak.ForeColor = Color.Firebrick;
+                    }
                 }
 
                 _sazetak.Text = tekst;

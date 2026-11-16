@@ -23,8 +23,8 @@ namespace biblioteka_vezba
         // zaglavlje i navigacija
         private Label _lblPozdrav, _lblDatum, _lblVreme;
         private Timer _sat;
-        private readonly Panel[] _stranice = new Panel[4];
-        private readonly NavButton[] _nav = new NavButton[4];
+        private readonly Panel[] _stranice = new Panel[5];
+        private readonly NavButton[] _nav = new NavButton[5];
         private NavButton _navOdjava;
 
         // pocetna
@@ -35,11 +35,11 @@ namespace biblioteka_vezba
         private BarListPanel _barovi;
 
         // ostale stranice
-        private DataGridView _gridKorisnici, _gridKnjige, _gridPozajmice;
+        private DataGridView _gridKorisnici, _gridKnjige, _gridPozajmice, _gridZahtevi;
         private TextBox _txtNaslov, _txtAutor;
         private NumericUpDown _numGodina, _numKolicina;
         private ComboBox _cmbKategorija;
-        private CheckBox _chkAktivne;
+        private CheckBox _chkAktivne, _chkCekanje;
 
         private bool _gotovo = false;
         private bool _spremno = false;
@@ -109,6 +109,7 @@ namespace biblioteka_vezba
             IzgradiKorisnike(_stranice[1]);
             IzgradiKnjige(_stranice[2]);
             IzgradiPozajmice(_stranice[3]);
+            IzgradiZahteve(_stranice[4]);
         }
 
         private void IzgradiSidebar(Panel pnlSide)
@@ -125,10 +126,10 @@ namespace biblioteka_vezba
             });
             pnlSide.Controls.Add(new Panel { BackColor = Zlatna, Location = new Point(36, 82), Size = new Size(128, 2) });
 
-            string[] imena = { "Početna", "Korisnici", "Knjige", "Pozajmice" };
-            string[] glifovi = { "\uE80F", "\uE716", "\uE8F1", "\uE8AB" };
+            string[] imena = { "Početna", "Korisnici", "Knjige", "Pozajmice", "Zahtevi" };
+            string[] glifovi = { "\uE80F", "\uE716", "\uE8F1", "\uE8AB", "\uE715" };
 
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < imena.Length; i++)
             {
                 int idx = i;
                 _nav[i] = new NavButton
@@ -431,6 +432,59 @@ namespace biblioteka_vezba
             p.Controls.Add(_gridPozajmice);
         }
 
+        private void IzgradiZahteve(Panel p)
+        {
+            _chkCekanje = new CheckBox
+            {
+                Text = "Samo zahtevi na čekanju",
+                Checked = true,
+                AutoSize = true,
+                Font = new Font("Segoe UI", 11f),
+                ForeColor = Tamna,
+                Location = new Point(20, 10)
+            };
+            _chkCekanje.CheckedChanged += (s, e) =>
+            {
+                if (!_spremno) return;
+                try { UcitajZahteve(); }
+                catch (MySqlException ex) { MessageBox.Show("Greška sa bazom: " + ex.Message); }
+            };
+            p.Controls.Add(_chkCekanje);
+
+            var btnOdobri = new RoundedButton
+            {
+                Text = "Odobri",
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+                ForeColor = Color.White,
+                FillColor = Navy,
+                HoverColor = Color.FromArgb(35, 60, 105),
+                Location = new Point(668, 0),
+                Size = new Size(150, 40),
+                Radius = 10
+            };
+            btnOdobri.Click += (s, e) => ObradiZahtev("odobren");
+            p.Controls.Add(btnOdobri);
+
+            var btnOdbij = new RoundedButton
+            {
+                Text = "Odbij",
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+                ForeColor = Navy,
+                FillColor = Color.FromArgb(253, 252, 250),
+                HoverColor = Color.FromArgb(232, 236, 244),
+                BorderColor = Navy,
+                BorderWidth = 2,
+                Location = new Point(830, 0),
+                Size = new Size(150, 40),
+                Radius = 10
+            };
+            btnOdbij.Click += (s, e) => ObradiZahtev("odbijen");
+            p.Controls.Add(btnOdbij);
+
+            _gridZahtevi = NapraviGrid(20, 52, 960, 564, false);
+            p.Controls.Add(_gridZahtevi);
+        }
+
         // ------------------------------------------------------------------
         // POMOCNE METODE ZA IZGLED
         // ------------------------------------------------------------------
@@ -689,6 +743,7 @@ namespace biblioteka_vezba
                 UcitajKorisnike();
                 UcitajKnjige();
                 UcitajPozajmice();
+                UcitajZahteve();
             }
             catch (MySqlException ex)
             {
@@ -860,6 +915,65 @@ namespace biblioteka_vezba
             }
         }
 
+        private void UcitajZahteve()
+        {
+            _gridZahtevi.DataSource = Upit(@"
+                SELECT z.id, CONCAT(u.ime, ' ', u.prezime) AS Korisnik, u.email AS Email,
+                       z.datum_zahteva AS Poslat,
+                       (SELECT COUNT(*) FROM pozajmice p
+                        WHERE p.korisnik_id = z.korisnik_id
+                          AND ( (p.datum_vracanja IS NOT NULL AND p.datum_vracanja > p.rok_vracanja)
+                             OR (p.datum_vracanja IS NULL AND p.rok_vracanja < CURDATE()) )) AS Kasnjenja,
+                       CASE z.status
+                         WHEN 'na_cekanju' THEN 'Na čekanju'
+                         WHEN 'odobren' THEN 'Odobren'
+                         WHEN 'odbijen' THEN 'Odbijen'
+                         ELSE 'Iskorišćeno'
+                       END AS Status,
+                       z.status AS Kod
+                FROM zahtevi z
+                JOIN korisnici u ON u.id = z.korisnik_id
+                WHERE (@samoCekanje = 0 OR z.status = 'na_cekanju')
+                ORDER BY (z.status = 'na_cekanju') DESC, z.datum_zahteva DESC, z.id DESC",
+                new MySqlParameter("@samoCekanje", _chkCekanje.Checked ? 1 : 0));
+
+            SakrijId(_gridZahtevi);
+            _gridZahtevi.Columns["Kod"].Visible = false;
+            Naslovi(_gridZahtevi, "Poslat", "Zahtev poslat", "Kasnjenja", "Kašnjenja");
+            _gridZahtevi.Columns["Poslat"].DefaultCellStyle.Format = "dd.MM.yyyy. HH:mm";
+            _gridZahtevi.Columns["Kasnjenja"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            _gridZahtevi.Columns["Kasnjenja"].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            Tezine(_gridZahtevi, "Korisnik", 24, "Email", 28, "Poslat", 18, "Kasnjenja", 12, "Status", 16);
+
+            foreach (DataGridViewRow red in _gridZahtevi.Rows)
+            {
+                string kod = Convert.ToString(red.Cells["Kod"].Value);
+                if (kod == "na_cekanju")
+                {
+                    red.DefaultCellStyle.BackColor = Color.FromArgb(255, 243, 220);
+                }
+                else if (kod == "odobren")
+                {
+                    red.DefaultCellStyle.BackColor = Color.FromArgb(226, 240, 226);
+                    red.DefaultCellStyle.ForeColor = Color.FromArgb(30, 110, 60);
+                }
+                else if (kod == "odbijen")
+                {
+                    red.DefaultCellStyle.BackColor = Color.MistyRose;
+                    red.DefaultCellStyle.ForeColor = Color.Firebrick;
+                }
+                else
+                {
+                    red.DefaultCellStyle.ForeColor = Siva;
+                }
+            }
+
+            // broj zahteva na cekanju pise pored stavke u meniju
+            int naCekanju = Convert.ToInt32(
+                Upit("SELECT COUNT(*) AS n FROM zahtevi WHERE status = 'na_cekanju'").Rows[0]["n"]);
+            _nav[4].Text = naCekanju > 0 ? "Zahtevi (" + naCekanju + ")" : "Zahtevi";
+        }
+
         // ------------------------------------------------------------------
         // AKCIJE
         // ------------------------------------------------------------------
@@ -938,6 +1052,57 @@ namespace biblioteka_vezba
                     conn.Open();
                     cmd.ExecuteNonQuery();
                 }
+
+                OsveziSve();
+            }
+            catch (MySqlException ex)
+            {
+                MessageBox.Show("Greška sa bazom: " + ex.Message);
+            }
+        }
+
+        // noviStatus: "odobren" ili "odbijen"
+        private void ObradiZahtev(string noviStatus)
+        {
+            if (_gridZahtevi.CurrentRow == null)
+            {
+                MessageBox.Show("Izaberi zahtev iz tabele.");
+                return;
+            }
+
+            if (Convert.ToString(_gridZahtevi.CurrentRow.Cells["Kod"].Value) != "na_cekanju")
+            {
+                MessageBox.Show("Ovaj zahtev je već obrađen.");
+                return;
+            }
+
+            int id = Convert.ToInt32(_gridZahtevi.CurrentRow.Cells["id"].Value);
+            string korisnik = Convert.ToString(_gridZahtevi.CurrentRow.Cells["Korisnik"].Value);
+
+            string pitanje = noviStatus == "odobren"
+                ? "Odobriti korisniku „" + korisnik + "“ jednu pozajmicu uprkos blokadi?"
+                : "Odbiti zahtev korisnika „" + korisnik + "“?";
+
+            var odgovor = MessageBox.Show(pitanje, "Zahtev za odobrenje",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (odgovor != DialogResult.Yes) return;
+
+            try
+            {
+                int izmenjeno;
+                using (var conn = new MySqlConnection(Db.ConnStr))
+                using (var cmd = new MySqlCommand(
+                    @"UPDATE zahtevi SET status = @status, datum_odluke = NOW()
+                      WHERE id = @id AND status = 'na_cekanju'", conn))
+                {
+                    cmd.Parameters.AddWithValue("@status", noviStatus);
+                    cmd.Parameters.AddWithValue("@id", id);
+                    conn.Open();
+                    izmenjeno = cmd.ExecuteNonQuery();
+                }
+
+                if (izmenjeno == 0)
+                    MessageBox.Show("Ovaj zahtev je u međuvremenu već obrađen.");
 
                 OsveziSve();
             }
