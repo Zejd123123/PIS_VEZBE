@@ -151,7 +151,7 @@
             this.lblNemas.TabIndex = 10;
             this.lblNemas.Text = "Nemas nalog?";
             // 
-            // LoginForm
+            // FrmLogin
             // 
             this.AcceptButton = this.btnPrijavi;
             this.AutoScaleDimensions = new System.Drawing.SizeF(8F, 16F);
@@ -168,9 +168,10 @@
             this.Controls.Add(this.lblLozinka);
             this.Controls.Add(this.lblIme);
             this.Controls.Add(this.lblNaslov);
-            this.Name = "LoginForm";
-            this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
+            this.Name = "FrmLogin";
+            this.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
             this.Text = "Form1";
+            this.Load += new System.EventHandler(this.FrmLogin_Load);
             this.ResumeLayout(false);
             this.PerformLayout();
 

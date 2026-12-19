@@ -133,6 +133,7 @@
             this.Controls.Add(this.txtIme);
             this.Controls.Add(this.btnRegistracija);
             this.Name = "FrmRegistracija";
+            this.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
             this.Text = "FrmRegistracija";
             this.Load += new System.EventHandler(this.FrmRegistracija_Load);
             this.ResumeLayout(false);

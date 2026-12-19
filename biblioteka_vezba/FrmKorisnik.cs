@@ -11,6 +11,9 @@ namespace biblioteka_vezba
         // koliko kasnjenja je dovoljno da se pozajmljivanje blokira
         public const int MaxKasnjenja = 5;
 
+        // najvise knjiga koje korisnik moze imati kod sebe istovremeno
+        public const int MaxPozajmica = 2;
+
         private Label lblDobrodosli;
         private TextBox txtPretraga;
         private ComboBox cmbKategorija;
@@ -19,6 +22,15 @@ namespace biblioteka_vezba
         private RoundedButton btnPozajmi;
         private RoundedButton btnVrati;
         private RoundedButton btnOdjava;
+
+        // elementi koji se rasporedjuju pri promeni velicine prozora
+        private Panel pnlGlavni;
+        private RoundedPanel pnlHeader;
+        private RoundedPanel pnlFilter;
+        private Panel pnlRazdvojnik;
+        private Label lblIkonaFilter;
+        private Label lblMoje;
+        private LinkLabel lnkIstorija;
 
         private bool _gotovo = false;
         private bool _spremno = false;
@@ -86,6 +98,19 @@ namespace biblioteka_vezba
             }
         }
 
+        // koliko knjiga korisnik trenutno ima kod sebe (nevracene pozajmice)
+        public static int BrojAktivnihPozajmica(int korisnikId)
+        {
+            using (var conn = new MySqlConnection(Db.ConnStr))
+            using (var cmd = new MySqlCommand(
+                "SELECT COUNT(*) FROM pozajmice WHERE korisnik_id = @korisnik AND datum_vracanja IS NULL", conn))
+            {
+                cmd.Parameters.AddWithValue("@korisnik", korisnikId);
+                conn.Open();
+                return Convert.ToInt32(cmd.ExecuteScalar());
+            }
+        }
+
         // status poslednjeg zahteva za odobrenje: "na_cekanju", "odobren", "odbijen",
         // ili null ako nema aktivnog zahteva (nema nijednog ili je poslednji vec iskoriscen)
         public static string StatusZahteva(int korisnikId, out int zahtevId)
@@ -119,105 +144,100 @@ namespace biblioteka_vezba
         private void IzgradiIzgled()
         {
             Text = "Biblioteka - Korisnik";
-            ClientSize = new Size(1000, 690);
-            MinimumSize = new Size(900, 650);
+            MinimumSize = new Size(1000, 680);
             StartPosition = FormStartPosition.CenterScreen;
+            WindowState = FormWindowState.Maximized;    // preko celog ekrana
             Font = new Font("Segoe UI", 10f);
 
             // leva tamna traka sa naslovom
-            var pnlSide = new Panel { Dock = DockStyle.Left, Width = 188, BackColor = Navy };
+            var pnlSide = new Panel { Dock = DockStyle.Left, Width = 230, BackColor = Navy };
             pnlSide.Controls.Add(new Label
             {
                 Text = "BIBLIOTEKA",
                 ForeColor = Zlatna,
-                Font = new Font("Georgia", 15f, FontStyle.Bold),
+                Font = new Font("Georgia", 18f, FontStyle.Bold),
                 AutoSize = false,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Location = new Point(0, 70),
-                Size = new Size(188, 40)
+                Size = new Size(230, 44)
             });
-            pnlSide.Controls.Add(new Panel { BackColor = Zlatna, Location = new Point(30, 116), Size = new Size(128, 2) });
+            pnlSide.Controls.Add(new Panel { BackColor = Zlatna, Location = new Point(35, 122), Size = new Size(160, 2) });
 
-            var pnlGlavni = new Panel { Dock = DockStyle.Fill, BackColor = Krem };
+            pnlGlavni = new Panel { Dock = DockStyle.Fill, BackColor = Krem };
             Controls.Add(pnlGlavni);
             Controls.Add(pnlSide);
 
             // zaglavlje sa pozdravom
-            var pnlHeader = new RoundedPanel
+            pnlHeader = new RoundedPanel
             {
                 FillColor = Navy,
-                Radius = 14,
-                Location = new Point(18, 18),
-                Size = new Size(776, 62),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Radius = 16
             };
             pnlHeader.Controls.Add(new Label
             {
                 Text = "\uE77B",
-                Font = new Font("Segoe MDL2 Assets", 26f),
+                Font = new Font("Segoe MDL2 Assets", 28f),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
-                Location = new Point(18, 14)
+                Location = new Point(22, 16)
             });
             lblDobrodosli = new Label
             {
                 AutoSize = true,
-                Font = new Font("Segoe UI", 20f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
-                Location = new Point(80, 12)
+                Location = new Point(88, 14)
             };
             pnlHeader.Controls.Add(lblDobrodosli);
 
             // traka sa pretragom i filterom
-            var pnlFilter = new RoundedPanel
+            pnlFilter = new RoundedPanel
             {
                 FillColor = Color.FromArgb(247, 245, 240),
                 BorderColor = Color.FromArgb(214, 210, 200),
-                Radius = 12,
-                Location = new Point(18, 92),
-                Size = new Size(776, 56),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                Radius = 14
             };
             pnlFilter.Controls.Add(new Label
             {
                 Text = "\uE721",
-                Font = new Font("Segoe MDL2 Assets", 16f),
+                Font = new Font("Segoe MDL2 Assets", 18f),
                 ForeColor = Tamna,
                 BackColor = Color.Transparent,
                 AutoSize = true,
-                Location = new Point(18, 15)
+                Location = new Point(20, 16)
             });
 
             txtPretraga = new TextBox
             {
-                Font = new Font("Segoe UI", 11f),
+                Font = new Font("Segoe UI", 12f),
                 BorderStyle = BorderStyle.FixedSingle,
-                Location = new Point(54, 13),
-                Width = 340
+                Location = new Point(60, 16),
+                Width = 400
             };
             txtPretraga.TextChanged += txtPretraga_TextChanged;
             pnlFilter.Controls.Add(txtPretraga);
             txtPretraga.HandleCreated += (s, a) => txtPretraga.SetPlaceholder("Pretraži knjige...");
 
-            pnlFilter.Controls.Add(new Panel { BackColor = Tamna, Location = new Point(412, 10), Size = new Size(1, 36) });
-            pnlFilter.Controls.Add(new Label
+            pnlRazdvojnik = new Panel { BackColor = Tamna, Size = new Size(1, 40) };
+            pnlFilter.Controls.Add(pnlRazdvojnik);
+
+            lblIkonaFilter = new Label
             {
                 Text = "\uE71C",
-                Font = new Font("Segoe MDL2 Assets", 16f),
+                Font = new Font("Segoe MDL2 Assets", 18f),
                 ForeColor = Tamna,
                 BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(430, 15)
-            });
+                AutoSize = true
+            };
+            pnlFilter.Controls.Add(lblIkonaFilter);
 
             cmbKategorija = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Font = new Font("Segoe UI", 11f),
-                Location = new Point(466, 13),
-                Width = 210
+                Font = new Font("Segoe UI", 12f),
+                Width = 260
             };
             cmbKategorija.SelectedIndexChanged += cmbKategorija_SelectedIndexChanged;
             pnlFilter.Controls.Add(cmbKategorija);
@@ -225,38 +245,32 @@ namespace biblioteka_vezba
             // tabela sa dostupnim knjigama (gornja)
             dgvKnjige = new DataGridView
             {
-                Location = new Point(18, 162),
-                Size = new Size(776, 230),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 BackgroundColor = Color.White,
                 BorderStyle = BorderStyle.FixedSingle,
                 GridColor = Color.FromArgb(208, 213, 221),
                 CellBorderStyle = DataGridViewCellBorderStyle.Single,
                 EnableHeadersVisualStyles = false,
                 ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
-                ColumnHeadersHeight = 38
+                ColumnHeadersHeight = 42
             };
             dgvKnjige.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(221, 227, 238);
             dgvKnjige.ColumnHeadersDefaultCellStyle.ForeColor = Tamna;
             dgvKnjige.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(221, 227, 238);
-            dgvKnjige.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
-            dgvKnjige.DefaultCellStyle.Font = new Font("Segoe UI", 11f);
-            dgvKnjige.DefaultCellStyle.Padding = new Padding(6, 0, 0, 0);
+            dgvKnjige.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+            dgvKnjige.DefaultCellStyle.Font = new Font("Segoe UI", 12f);
+            dgvKnjige.DefaultCellStyle.Padding = new Padding(8, 0, 0, 0);
             dgvKnjige.DefaultCellStyle.SelectionBackColor = Color.FromArgb(11, 107, 211);
             dgvKnjige.DefaultCellStyle.SelectionForeColor = Color.White;
-            dgvKnjige.RowTemplate.Height = 34;
+            dgvKnjige.RowTemplate.Height = 38;
 
-            // dugmad pri dnu: Pozajmi (levo), Vrati (sredina), Odjava (desno)
+            // dugmad pri dnu: Pozajmi (levo), Vrati (pored), Odjava (desno)
             btnPozajmi = new RoundedButton
             {
                 Text = "Pozajmi knjigu",
                 Font = new Font("Segoe UI", 14f, FontStyle.Bold),
                 ForeColor = Color.White,
                 FillColor = Navy,
-                HoverColor = Color.FromArgb(35, 60, 105),
-                Location = new Point(18, 600),
-                Size = new Size(240, 56),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+                HoverColor = Color.FromArgb(35, 60, 105)
             };
             btnPozajmi.Click += btnPozajmi_Click;
 
@@ -266,10 +280,7 @@ namespace biblioteka_vezba
                 Font = new Font("Segoe UI", 14f, FontStyle.Bold),
                 ForeColor = Navy,
                 FillColor = Zlatna,
-                HoverColor = Color.FromArgb(214, 168, 86),
-                Location = new Point(274, 600),
-                Size = new Size(240, 56),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+                HoverColor = Color.FromArgb(214, 168, 86)
             };
             btnVrati.Click += btnVrati_Click;
 
@@ -281,10 +292,7 @@ namespace biblioteka_vezba
                 FillColor = Color.FromArgb(253, 252, 250),
                 HoverColor = Color.FromArgb(232, 236, 244),
                 BorderColor = Navy,
-                BorderWidth = 2,
-                Location = new Point(644, 600),
-                Size = new Size(150, 56),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Right
+                BorderWidth = 2
             };
             btnOdjava.Click += btnOdjava_Click;
 
@@ -296,36 +304,93 @@ namespace biblioteka_vezba
             pnlGlavni.Controls.Add(btnOdjava);
 
             DodajMojePozajmice(pnlGlavni);
+
+            // raspored se racuna iznova pri svakoj promeni velicine prozora
+            pnlGlavni.Resize += (s, e) => Rasporedi();
+            Shown += (s, e) => Rasporedi();
+            Rasporedi();
         }
 
-        private void DodajMojePozajmice(Panel pnlGlavni)
+        // sve se razvlaci preko cele povrsine, tabele dele visinu izmedju sebe
+        private void Rasporedi()
         {
-            var lbl = new Label
+            if (pnlGlavni == null || dgvMoje == null) return;
+
+            int w = pnlGlavni.ClientSize.Width;
+            int h = pnlGlavni.ClientSize.Height;
+            if (w < 200 || h < 200) return;
+
+            int margina = Math.Max(24, w / 24);
+            int gore = 32;
+            int dole = 32;
+            int sirina = w - 2 * margina;
+
+            // zaglavlje
+            pnlHeader.SetBounds(margina, gore, sirina, 72);
+
+            // filter traka
+            pnlFilter.SetBounds(margina, pnlHeader.Bottom + 14, sirina, 64);
+
+            int txtSirina = Math.Max(260, (int)(sirina * 0.42));
+            txtPretraga.Width = txtSirina;
+            txtPretraga.Top = (pnlFilter.Height - txtPretraga.Height) / 2;
+
+            int xRazd = txtPretraga.Right + 24;
+            pnlRazdvojnik.Location = new Point(xRazd, (pnlFilter.Height - pnlRazdvojnik.Height) / 2);
+
+            lblIkonaFilter.Location = new Point(xRazd + 24, (pnlFilter.Height - lblIkonaFilter.Height) / 2);
+
+            cmbKategorija.Location = new Point(lblIkonaFilter.Right + 12, (pnlFilter.Height - cmbKategorija.Height) / 2);
+            cmbKategorija.Width = Math.Min(300, Math.Max(180, sirina - cmbKategorija.Left - 24));
+
+            // dugmad pri dnu
+            int btnV = 60;
+            int btnY = h - dole - btnV;
+            btnPozajmi.SetBounds(margina, btnY, 260, btnV);
+            btnVrati.SetBounds(margina + 276, btnY, 260, btnV);
+            btnOdjava.SetBounds(margina + sirina - 170, btnY, 170, btnV);
+
+            // dve tabele dele prostor izmedju filtera i dugmadi
+            int pocetak = pnlFilter.Bottom + 16;
+            int kraj = btnY - 16;
+            int razmak = 12, visinaNaslova = 28, razmak2 = 4;
+            int raspolozivo = Math.Max(160, kraj - pocetak - razmak - visinaNaslova - razmak2);
+
+            int visinaKnjige = (int)(raspolozivo * 0.58);
+            int visinaMoje = raspolozivo - visinaKnjige;
+
+            dgvKnjige.SetBounds(margina, pocetak, sirina, visinaKnjige);
+
+            int yNaslov = dgvKnjige.Bottom + razmak;
+            lblMoje.Location = new Point(margina, yNaslov);
+            lnkIstorija.SetBounds(margina + sirina - 240, yNaslov, 240, visinaNaslova);
+
+            dgvMoje.SetBounds(margina, yNaslov + visinaNaslova + razmak2, sirina, visinaMoje);
+        }
+
+        private void DodajMojePozajmice(Panel roditelj)
+        {
+            lblMoje = new Label
             {
                 Text = "Moje pozajmice",
-                Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 13f, FontStyle.Bold),
                 ForeColor = Tamna,
                 BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(18, 404),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+                AutoSize = true
             };
 
             // link koji otvara celu istoriju
-            var lnkIstorija = new LinkLabel
+            lnkIstorija = new LinkLabel
             {
                 Text = "Istorija pozajmica →",
                 AutoSize = false,
-                Size = new Size(190, 24),
                 TextAlign = ContentAlignment.MiddleRight,
-                Location = new Point(604, 404),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 LinkColor = Color.FromArgb(11, 80, 160),
                 ActiveLinkColor = Navy,
                 VisitedLinkColor = Color.FromArgb(11, 80, 160),
                 LinkBehavior = LinkBehavior.HoverUnderline,
                 BackColor = Color.Transparent,
-                Font = new Font("Segoe UI", 10.5f)
+                Font = new Font("Segoe UI", 11.5f)
             };
             lnkIstorija.LinkClicked += (s, e) =>
             {
@@ -335,9 +400,6 @@ namespace biblioteka_vezba
 
             dgvMoje = new DataGridView
             {
-                Location = new Point(18, 432),
-                Size = new Size(776, 150),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
                 ReadOnly = true,
                 AllowUserToAddRows = false,
                 AllowUserToResizeRows = false,
@@ -351,21 +413,21 @@ namespace biblioteka_vezba
                 CellBorderStyle = DataGridViewCellBorderStyle.Single,
                 EnableHeadersVisualStyles = false,
                 ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
-                ColumnHeadersHeight = 34
+                ColumnHeadersHeight = 38
             };
             dgvMoje.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(221, 227, 238);
             dgvMoje.ColumnHeadersDefaultCellStyle.ForeColor = Tamna;
             dgvMoje.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(221, 227, 238);
-            dgvMoje.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-            dgvMoje.DefaultCellStyle.Font = new Font("Segoe UI", 10.5f);
-            dgvMoje.DefaultCellStyle.Padding = new Padding(6, 0, 0, 0);
+            dgvMoje.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+            dgvMoje.DefaultCellStyle.Font = new Font("Segoe UI", 11.5f);
+            dgvMoje.DefaultCellStyle.Padding = new Padding(8, 0, 0, 0);
             dgvMoje.DefaultCellStyle.SelectionBackColor = Color.FromArgb(11, 107, 211);
             dgvMoje.DefaultCellStyle.SelectionForeColor = Color.White;
-            dgvMoje.RowTemplate.Height = 30;
+            dgvMoje.RowTemplate.Height = 34;
 
-            pnlGlavni.Controls.Add(lbl);
-            pnlGlavni.Controls.Add(lnkIstorija);
-            pnlGlavni.Controls.Add(dgvMoje);
+            roditelj.Controls.Add(lblMoje);
+            roditelj.Controls.Add(lnkIstorija);
+            roditelj.Controls.Add(dgvMoje);
         }
 
         // ------------------------------------------------------------------
@@ -429,11 +491,11 @@ namespace biblioteka_vezba
 
         private void PrilagodiKolone()
         {
-            dgvKnjige.Columns["Naslov"].FillWeight = 28;
-            dgvKnjige.Columns["Autor"].FillWeight = 28;
-            dgvKnjige.Columns["Godina"].FillWeight = 12;
+            dgvKnjige.Columns["Naslov"].FillWeight = 30;
+            dgvKnjige.Columns["Autor"].FillWeight = 26;
+            dgvKnjige.Columns["Godina"].FillWeight = 10;
             dgvKnjige.Columns["Kategorija"].FillWeight = 20;
-            dgvKnjige.Columns["Dostupno"].FillWeight = 12;
+            dgvKnjige.Columns["Dostupno"].FillWeight = 14;
             dgvKnjige.Columns["Dostupno"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
             dgvKnjige.Columns["Dostupno"].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
         }
@@ -508,6 +570,17 @@ namespace biblioteka_vezba
 
             try
             {
+                // 0) provera limita: najvise MaxPozajmica knjiga istovremeno
+                int trenutno = BrojAktivnihPozajmica(Sesija.Id);
+                if (trenutno >= MaxPozajmica)
+                {
+                    MessageBox.Show(
+                        "Već imaš pozajmljeno " + trenutno + " knjige (limit je " + MaxPozajmica + ").\n\n" +
+                        "Prvo vrati jednu od njih pa možeš pozajmiti novu.",
+                        "Limit pozajmica", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
                 // 1) provera kasnjenja
                 int kasnjenja = BrojKasnjenja(Sesija.Id);
                 if (kasnjenja >= MaxKasnjenja)
@@ -577,7 +650,9 @@ namespace biblioteka_vezba
                                         WHERE knjiga_id = @knjiga AND datum_vracanja IS NULL)
                       AND NOT EXISTS (SELECT 1 FROM pozajmice
                                       WHERE knjiga_id = @knjiga AND korisnik_id = @korisnik
-                                        AND datum_vracanja IS NULL)";
+                                        AND datum_vracanja IS NULL)
+                      AND (SELECT COUNT(*) FROM pozajmice
+                           WHERE korisnik_id = @korisnik AND datum_vracanja IS NULL) < @maxPozajmica";
 
                 int upisano;
                 using (var conn = new MySqlConnection(Db.ConnStr))
@@ -585,13 +660,14 @@ namespace biblioteka_vezba
                 {
                     cmd.Parameters.AddWithValue("@korisnik", Sesija.Id);
                     cmd.Parameters.AddWithValue("@knjiga", knjigaId);
+                    cmd.Parameters.AddWithValue("@maxPozajmica", MaxPozajmica);
                     conn.Open();
                     upisano = cmd.ExecuteNonQuery();
                 }
 
                 if (upisano == 0)
                 {
-                    MessageBox.Show("Knjiga više nije dostupna.");
+                    MessageBox.Show("Pozajmljivanje nije uspelo: knjiga više nije dostupna ili si dostigao limit od " + MaxPozajmica + " knjige.");
                 }
                 else
                 {

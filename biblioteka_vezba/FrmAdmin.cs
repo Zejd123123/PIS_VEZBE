@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Data;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -21,11 +20,32 @@ namespace biblioteka_vezba
         private static readonly Color KarticaBoja = Color.FromArgb(247, 245, 240);
         private static readonly Color Okvir = Color.FromArgb(214, 210, 200);
 
+        // glavni paneli (bocna traka, prostor za sadrzaj i okvir koji se centrira i skalira)
+        private Panel _pnlSadrzaj, _pnlSide, _okvir;
+
+        // skaliranje: sve se crta u "dizajn" velicini 1200x740, pa se mnozi faktorom _k
+        private float _k = 1f;
+        private readonly Dictionary<Control, Dizajn> _dizajn = new Dictionary<Control, Dizajn>();
+
+        private class Dizajn
+        {
+            public Rectangle Granice;
+            public Font Font;
+            public int Radius;
+            public int DebljinaOkvira;
+            public int SirinaListe;
+            public int ZaglavljeVisina;
+            public int RedVisina;
+            public Font FontCelije;
+            public Font FontZaglavlja;
+            public int PaddingLevo;
+        }
+
         // zaglavlje i navigacija
         private Label _lblPozdrav, _lblDatum, _lblVreme;
         private Timer _sat;
-        private readonly Panel[] _stranice = new Panel[6];
-        private readonly NavButton[] _nav = new NavButton[6];
+        private readonly Panel[] _stranice = new Panel[5];
+        private readonly NavButton[] _nav = new NavButton[5];
         private NavButton _navOdjava;
 
         // pocetna
@@ -34,14 +54,6 @@ namespace biblioteka_vezba
         private Label _lblDostupne, _lblPozajmljene, _lblKasnjenjaLeg, _lblUkupno;
         private DataGridView _gridPoslednje, _gridKorisniciMali;
         private BarListPanel _barovi;
-
-        // izvestaji
-        private DateTimePicker _datumOdIzvestaja, _datumDoIzvestaja;
-        private readonly List<RoundedButton> _dugmiciPerioda = new List<RoundedButton>();
-        private int _izabraniBrziPeriod = 3;
-        private Label _lblUkupnoIzvestaj, _lblVracenoIzvestaj, _lblAktivnoIzvestaj, _lblKasniIzvestaj;
-        private Label _lblStopaVracanja, _lblStopaKasnjenja, _lblProsekMesecno;
-        private ReportChartPanel _grafikPozajmica, _grafikKnjiga;
 
         // ostale stranice
         private DataGridView _gridKorisnici, _gridKnjige, _gridPozajmice, _gridZahtevi;
@@ -64,6 +76,7 @@ namespace biblioteka_vezba
         public FrmAdmin()
         {
             InitializeComponent();
+            Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
             // login otvara ovu formu samo za admina, ovo je dodatna zastita
             if (Sesija.Uloga != "admin")
@@ -85,10 +98,179 @@ namespace biblioteka_vezba
             _gotovo = true;
 
             IzgradiIzgled();
+
+            // zapamti "dizajn" velicine svih kontrola pre bilo kakvog skaliranja
+            ZapamtiDizajn(_pnlSide);
+            ZapamtiDizajn(_okvir);
+
             UcitajKategorije();
             _spremno = true;
             Prikazi(0);
             OsveziSve();
+
+            _pnlSadrzaj.SizeChanged += (s, e) => CentrirajOkvir();
+            _pnlSide.SizeChanged += (s, e) => PostaviOdjavu();
+            SizeChanged += (s, e) => PrimeniRaspored();
+            Shown += (s, e) => PrimeniRaspored();
+
+            // forma se pokrece preko celog ekrana
+            WindowState = FormWindowState.Maximized;
+            PrimeniRaspored();
+        }
+
+        // ------------------------------------------------------------------
+        // SKALIRANJE (forma preko celog ekrana)
+        // ------------------------------------------------------------------
+
+        private int S(int v)
+        {
+            if (v == 0) return 0;
+            return Math.Max(1, (int)Math.Round(v * _k));
+        }
+
+        private static Font Skaliraj(Font f, float k)
+        {
+            return new Font(f.FontFamily, f.Size * k, f.Style, GraphicsUnit.Point);
+        }
+
+        // labele i kvacice sa AutoSize sami odredjuju velicinu, njima se menja samo polozaj
+        private static bool SamoPolozaj(Control c)
+        {
+            var l = c as Label;
+            if (l != null) return l.AutoSize;
+            var cb = c as CheckBox;
+            if (cb != null) return cb.AutoSize;
+            return false;
+        }
+
+        // belezi velicine i fontove svih kontrola kakve su nacrtane u izvornoj (dizajn) velicini
+        private void ZapamtiDizajn(Control roditelj)
+        {
+            foreach (Control c in roditelj.Controls)
+            {
+                var d = new Dizajn { Granice = c.Bounds, Font = c.Font };
+
+                var rp = c as RoundedPanel;
+                if (rp != null) d.Radius = rp.Radius;
+
+                var rb = c as RoundedButton;
+                if (rb != null) { d.Radius = rb.Radius; d.DebljinaOkvira = rb.BorderWidth; }
+
+                var cb = c as ComboBox;
+                if (cb != null) d.SirinaListe = cb.DropDownWidth;
+
+                var g = c as DataGridView;
+                if (g != null)
+                {
+                    d.ZaglavljeVisina = g.ColumnHeadersHeight;
+                    d.RedVisina = g.RowTemplate.Height;
+                    d.FontCelije = g.DefaultCellStyle.Font;
+                    d.FontZaglavlja = g.ColumnHeadersDefaultCellStyle.Font;
+                    d.PaddingLevo = g.DefaultCellStyle.Padding.Left;
+                }
+
+                _dizajn[c] = d;
+
+                // u unutrasnjost idemo samo kod panela (tabele i polja imaju svoje interne kontrole)
+                if (c is Panel) ZapamtiDizajn(c);
+            }
+        }
+
+        private void PrimeniRaspored()
+        {
+            if (_dizajn.Count == 0 || WindowState == FormWindowState.Minimized) return;
+
+            // jedan faktor za sve, da proporcije ostanu iste kao u maloj formi
+            float k = Math.Min(ClientSize.Width / 1200f, ClientSize.Height / 740f);
+            if (k < 0.7f) k = 0.7f;
+
+            if (Math.Abs(k - _k) > 0.002f)
+            {
+                PrimeniSkalu(k);
+            }
+            else
+            {
+                CentrirajOkvir();
+                PostaviOdjavu();
+            }
+        }
+
+        private void PrimeniSkalu(float k)
+        {
+            _k = k;
+            SuspendLayout();
+
+            _pnlSide.Width = S(200);
+            _okvir.Size = new Size(S(1000), S(740));
+
+            foreach (var par in _dizajn)
+            {
+                Control c = par.Key;
+                Dizajn d = par.Value;
+
+                c.Font = Skaliraj(d.Font, k);
+
+                if (c.Dock == DockStyle.None)
+                {
+                    if (SamoPolozaj(c))
+                        c.Location = new Point(S(d.Granice.X), S(d.Granice.Y));
+                    else
+                        c.SetBounds(S(d.Granice.X), S(d.Granice.Y), S(d.Granice.Width), S(d.Granice.Height));
+                }
+
+                var rp = c as RoundedPanel;
+                if (rp != null) rp.Radius = S(d.Radius);
+
+                var rb = c as RoundedButton;
+                if (rb != null)
+                {
+                    rb.Radius = S(d.Radius);
+                    rb.BorderWidth = d.DebljinaOkvira == 0 ? 0 : S(d.DebljinaOkvira);
+                }
+
+                var nb = c as NavButton;
+                if (nb != null) nb.Skala = k;
+
+                var cb = c as ComboBox;
+                if (cb != null) cb.DropDownWidth = S(d.SirinaListe);
+
+                var g = c as DataGridView;
+                if (g != null)
+                {
+                    g.ColumnHeadersHeight = S(d.ZaglavljeVisina);
+                    g.RowTemplate.Height = S(d.RedVisina);
+                    if (d.FontCelije != null) g.DefaultCellStyle.Font = Skaliraj(d.FontCelije, k);
+                    if (d.FontZaglavlja != null) g.ColumnHeadersDefaultCellStyle.Font = Skaliraj(d.FontZaglavlja, k);
+                    g.DefaultCellStyle.Padding = new Padding(S(d.PaddingLevo), 0, 0, 0);
+
+                    // vec ucitani redovi ne prate sablon, pa im se visina menja ovde
+                    foreach (DataGridViewRow red in g.Rows)
+                        red.Height = g.RowTemplate.Height;
+                }
+            }
+
+            ResumeLayout(true);
+            CentrirajOkvir();
+            PostaviOdjavu();
+            Invalidate(true);
+        }
+
+        // sadrzaj stoji tacno na sredini prostora desno od bocne trake
+        private void CentrirajOkvir()
+        {
+            if (_okvir == null || _pnlSadrzaj == null) return;
+
+            int x = Math.Max(0, (_pnlSadrzaj.ClientSize.Width - _okvir.Width) / 2);
+            int y = Math.Max(0, (_pnlSadrzaj.ClientSize.Height - _okvir.Height) / 2);
+            _okvir.Location = new Point(x, y);
+        }
+
+        // dugme Odjava uvek ostaje pri dnu bocne trake
+        private void PostaviOdjavu()
+        {
+            if (_navOdjava == null || _pnlSide == null) return;
+
+            _navOdjava.Location = new Point(S(12), _pnlSide.ClientSize.Height - _navOdjava.Height - S(20));
         }
 
         // ------------------------------------------------------------------
@@ -97,24 +279,31 @@ namespace biblioteka_vezba
 
         private void IzgradiIzgled()
         {
+            AutoScaleMode = AutoScaleMode.None;   // skaliranje radimo sami
+
             Text = "Biblioteka - Administracija";
             ClientSize = new Size(1200, 740);
             FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
+            MaximizeBox = true;
+            MinimizeBox = true;
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Segoe UI", 10f);
             BackColor = Krem;
 
-            var pnlSadrzaj = new Panel { Dock = DockStyle.Fill, BackColor = Krem };
-            var pnlSide = new Panel { Dock = DockStyle.Left, Width = 200, BackColor = Navy };
-            Controls.Add(pnlSadrzaj);
-            Controls.Add(pnlSide);
+            _pnlSadrzaj = new Panel { Dock = DockStyle.Fill, BackColor = Krem };
+            _pnlSide = new Panel { Dock = DockStyle.Left, Width = 200, BackColor = Navy };
+            Controls.Add(_pnlSadrzaj);
+            Controls.Add(_pnlSide);
 
-            IzgradiSidebar(pnlSide);
-            IzgradiZaglavlje(pnlSadrzaj);
+            // okvir u dizajn velicini (1000x740), centrira se i skalira unutar _pnlSadrzaj
+            _okvir = new Panel { Location = new Point(0, 0), Size = new Size(1000, 740), BackColor = Krem };
+            _pnlSadrzaj.Controls.Add(_okvir);
+
+            IzgradiSidebar(_pnlSide);
+            IzgradiZaglavlje(_okvir);
 
             var pnlStranice = new Panel { Location = new Point(0, 110), Size = new Size(1000, 630), BackColor = Krem };
-            pnlSadrzaj.Controls.Add(pnlStranice);
+            _okvir.Controls.Add(pnlStranice);
 
             for (int i = 0; i < _stranice.Length; i++)
             {
@@ -127,7 +316,6 @@ namespace biblioteka_vezba
             IzgradiKnjige(_stranice[2]);
             IzgradiPozajmice(_stranice[3]);
             IzgradiZahteve(_stranice[4]);
-            IzgradiIzvestaj(_stranice[5]);
         }
 
         private void IzgradiSidebar(Panel pnlSide)
@@ -144,8 +332,8 @@ namespace biblioteka_vezba
             });
             pnlSide.Controls.Add(new Panel { BackColor = Zlatna, Location = new Point(36, 82), Size = new Size(128, 2) });
 
-            string[] imena = { "Početna", "Korisnici", "Knjige", "Pozajmice", "Zahtevi", "Izveštaj" };
-            string[] glifovi = { "\uE80F", "\uE716", "\uE8F1", "\uE8AB", "\uE715", "\uE9D2" };
+            string[] imena = { "Početna", "Korisnici", "Knjige", "Pozajmice", "Zahtevi" };
+            string[] glifovi = { "\uE80F", "\uE716", "\uE8F1", "\uE8AB", "\uE715" };
 
             for (int i = 0; i < imena.Length; i++)
             {
@@ -161,19 +349,19 @@ namespace biblioteka_vezba
                 pnlSide.Controls.Add(_nav[i]);
             }
 
+            // polozaj Odjave se racuna u PostaviOdjavu() (uvek pri dnu trake)
             _navOdjava = new NavButton
             {
                 Glyph = "\uE7E8",
                 Text = "Odjava",
                 Location = new Point(12, 676),
-                Size = new Size(176, 44),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left
+                Size = new Size(176, 44)
             };
             _navOdjava.Click += Odjava;
             pnlSide.Controls.Add(_navOdjava);
         }
 
-        private void IzgradiZaglavlje(Panel pnlSadrzaj)
+        private void IzgradiZaglavlje(Panel roditelj)
         {
             var pnlHeader = new RoundedPanel
             {
@@ -254,7 +442,7 @@ namespace biblioteka_vezba
             };
             pnlHeader.Controls.Add(_lblVreme);
 
-            pnlSadrzaj.Controls.Add(pnlHeader);
+            roditelj.Controls.Add(pnlHeader);
 
             _sat = new Timer { Interval = 1000 };
             _sat.Tick += (s, e) => AzurirajSat();
@@ -655,224 +843,11 @@ namespace biblioteka_vezba
             p.Controls.Add(_gridZahtevi);
         }
 
-        private void IzgradiIzvestaj(Panel p)
-        {
-            var traka = new RoundedPanel
-            {
-                BackColor = Krem,
-                FillColor = KarticaBoja,
-                BorderColor = Okvir,
-                Radius = 12,
-                Location = new Point(20, 0),
-                Size = new Size(960, 62)
-            };
-
-            traka.Controls.Add(new Label
-            {
-                Text = "Period:",
-                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-                ForeColor = Tamna,
-                BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(12, 21)
-            });
-
-            string[] periodi = { "1 mesec", "3 meseca", "6 meseci", "1 godina" };
-            int[] meseci = { 1, 3, 6, 12 };
-            for (int i = 0; i < periodi.Length; i++)
-            {
-                int indeks = i;
-                var dugme = new RoundedButton
-                {
-                    Text = periodi[i],
-                    Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                    ForeColor = i == _izabraniBrziPeriod ? Color.White : Navy,
-                    FillColor = i == _izabraniBrziPeriod ? Navy : Color.FromArgb(253, 252, 250),
-                    HoverColor = Color.FromArgb(232, 236, 244),
-                    BorderColor = Navy,
-                    BorderWidth = 1,
-                    Location = new Point(76 + i * 78, 12),
-                    Size = new Size(72, 38),
-                    Radius = 8
-                };
-                dugme.Click += (s, e) => PrimeniBrziPeriod(indeks, meseci[indeks]);
-                _dugmiciPerioda.Add(dugme);
-                traka.Controls.Add(dugme);
-            }
-
-            traka.Controls.Add(new Label
-            {
-                Text = "Od:",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                ForeColor = Tamna,
-                BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(394, 22)
-            });
-            _datumOdIzvestaja = new DateTimePicker
-            {
-                Format = DateTimePickerFormat.Custom,
-                CustomFormat = "dd.MM.yyyy.",
-                Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(424, 15),
-                Width = 112,
-                MaxDate = DateTime.Today,
-                Value = DateTime.Today.AddYears(-1)
-            };
-            traka.Controls.Add(_datumOdIzvestaja);
-
-            traka.Controls.Add(new Label
-            {
-                Text = "Do:",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                ForeColor = Tamna,
-                BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(544, 22)
-            });
-            _datumDoIzvestaja = new DateTimePicker
-            {
-                Format = DateTimePickerFormat.Custom,
-                CustomFormat = "dd.MM.yyyy.",
-                Font = new Font("Segoe UI", 9.5f),
-                Location = new Point(574, 15),
-                Width = 112,
-                MaxDate = DateTime.Today,
-                Value = DateTime.Today
-            };
-            traka.Controls.Add(_datumDoIzvestaja);
-
-            var btnPrikazi = new RoundedButton
-            {
-                Text = "Prikaži izveštaj",
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                ForeColor = Color.White,
-                FillColor = Navy,
-                HoverColor = Color.FromArgb(35, 60, 105),
-                Location = new Point(704, 12),
-                Size = new Size(238, 38),
-                Radius = 9
-            };
-            btnPrikazi.Click += (s, e) =>
-            {
-                if (_datumOdIzvestaja.Value.Date > _datumDoIzvestaja.Value.Date)
-                {
-                    MessageBox.Show("Početni datum ne može biti nakon završnog datuma.",
-                        "Neispravan period", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                OznaciBrziPeriod(-1);
-                UcitajIzvestaj();
-            };
-            traka.Controls.Add(btnPrikazi);
-            p.Controls.Add(traka);
-
-            _lblUkupnoIzvestaj = NapraviStatKarticu(p, 20, "\uE8A5", "Ukupno pozajmica", Navy, 72);
-            _lblVracenoIzvestaj = NapraviStatKarticu(p, 264, "\uE73E", "Vraćene knjige", Color.FromArgb(40, 130, 80), 72);
-            _lblAktivnoIzvestaj = NapraviStatKarticu(p, 508, "\uE8AB", "Aktivne pozajmice", Zlatna, 72);
-            _lblKasniIzvestaj = NapraviStatKarticu(p, 752, "\uE783", "Kašnjenja", Crvena, 72);
-
-            _grafikPozajmica = new ReportChartPanel
-            {
-                Location = new Point(20, 168),
-                Size = new Size(580, 252),
-                BackColor = KarticaBoja,
-                ChartTitle = "Kretanje broja pozajmica"
-            };
-            _grafikKnjiga = new ReportChartPanel
-            {
-                Location = new Point(616, 168),
-                Size = new Size(364, 252),
-                BackColor = KarticaBoja,
-                ChartTitle = "Najtraženije knjige",
-                HorizontalBars = true
-            };
-            p.Controls.Add(_grafikPozajmica);
-            p.Controls.Add(_grafikKnjiga);
-
-            var rezime = new RoundedPanel
-            {
-                BackColor = Krem,
-                FillColor = KarticaBoja,
-                BorderColor = Okvir,
-                Radius = 12,
-                Location = new Point(20, 434),
-                Size = new Size(960, 170)
-            };
-            rezime.Controls.Add(new Label
-            {
-                Text = "Pokazatelji rada biblioteke",
-                Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-                ForeColor = Tamna,
-                BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(18, 12)
-            });
-            _lblStopaVracanja = NapraviPokazatelj(rezime, 22, 60, "Stopa vraćanja", "0%");
-            _lblStopaKasnjenja = NapraviPokazatelj(rezime, 330, 60, "Udeo pozajmica sa kašnjenjem", "0%");
-            _lblProsekMesecno = NapraviPokazatelj(rezime, 650, 60, "Prosek pozajmica mesečno", "0");
-            rezime.Controls.Add(new Label
-            {
-                Text = "Podaci se računaju na osnovu datuma pozajmice i evidentiranog datuma vraćanja.",
-                Font = new Font("Segoe UI", 9.5f),
-                ForeColor = Siva,
-                BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(22, 137)
-            });
-            p.Controls.Add(rezime);
-        }
-
-        private void OznaciBrziPeriod(int indeks)
-        {
-            _izabraniBrziPeriod = indeks;
-            for (int i = 0; i < _dugmiciPerioda.Count; i++)
-            {
-                bool aktivan = i == indeks;
-                _dugmiciPerioda[i].FillColor = aktivan ? Navy : Color.FromArgb(253, 252, 250);
-                _dugmiciPerioda[i].ForeColor = aktivan ? Color.White : Navy;
-                _dugmiciPerioda[i].Invalidate();
-            }
-        }
-
-        private void PrimeniBrziPeriod(int indeks, int brojMeseci)
-        {
-            DateTime danas = DateTime.Today;
-            _datumDoIzvestaja.Value = danas;
-            _datumOdIzvestaja.Value = danas.AddMonths(-brojMeseci);
-            OznaciBrziPeriod(indeks);
-            UcitajIzvestaj();
-        }
-
-        private Label NapraviPokazatelj(Control roditelj, int x, int y, string naslov, string pocetnaVrednost)
-        {
-            roditelj.Controls.Add(new Label
-            {
-                Text = naslov,
-                Font = new Font("Segoe UI", 10f),
-                ForeColor = Siva,
-                BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(x, y)
-            });
-            var vrednost = new Label
-            {
-                Text = pocetnaVrednost,
-                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
-                ForeColor = Navy,
-                BackColor = Color.Transparent,
-                AutoSize = true,
-                Location = new Point(x, y + 28)
-            };
-            roditelj.Controls.Add(vrednost);
-            return vrednost;
-        }
-
         // ------------------------------------------------------------------
         // POMOCNE METODE ZA IZGLED
         // ------------------------------------------------------------------
 
-        private Label NapraviStatKarticu(Panel roditelj, int x, string glyph, string naslov, Color bojaIkone, int y = 0)
+        private Label NapraviStatKarticu(Panel roditelj, int x, string glyph, string naslov, Color bojaIkone)
         {
             var k = new RoundedPanel
             {
@@ -880,7 +855,7 @@ namespace biblioteka_vezba
                 FillColor = KarticaBoja,
                 BorderColor = Okvir,
                 Radius = 12,
-                Location = new Point(x, y),
+                Location = new Point(x, 0),
                 Size = new Size(228, 84)
             };
             k.Controls.Add(new Label
@@ -1086,6 +1061,11 @@ namespace biblioteka_vezba
                 g.Columns[(string)parovi[i]].FillWeight = Convert.ToSingle(parovi[i + 1]);
         }
 
+        private void FrmAdmin_Load_1(object sender, EventArgs e)
+        {
+
+        }
+
         private static void SakrijId(DataGridView g)
         {
             if (g.Columns.Contains("id")) g.Columns["id"].Visible = false;
@@ -1134,105 +1114,10 @@ namespace biblioteka_vezba
                 UcitajKnjige();
                 UcitajPozajmice();
                 UcitajZahteve();
-                UcitajIzvestaj();
             }
             catch (MySqlException ex)
             {
                 MessageBox.Show("Greška sa bazom: " + ex.Message);
-            }
-        }
-
-        private void UcitajIzvestaj()
-        {
-            if (!_spremno || _datumOdIzvestaja == null || _datumDoIzvestaja == null) return;
-
-            try
-            {
-                DateTime od = _datumOdIzvestaja.Value.Date;
-                DateTime doDatuma = _datumDoIzvestaja.Value.Date;
-                if (od > doDatuma) return;
-
-                DataRow zbir = Upit(@"
-                    SELECT COUNT(*) AS ukupno,
-                           COALESCE(SUM(CASE WHEN datum_vracanja IS NOT NULL THEN 1 ELSE 0 END), 0) AS vraceno,
-                           COALESCE(SUM(CASE WHEN datum_vracanja IS NULL THEN 1 ELSE 0 END), 0) AS aktivno,
-                           COALESCE(SUM(CASE WHEN (datum_vracanja IS NOT NULL AND datum_vracanja > rok_vracanja)
-                                     OR (datum_vracanja IS NULL AND rok_vracanja < CURDATE())
-                                    THEN 1 ELSE 0 END), 0) AS kasni
-                    FROM pozajmice
-                    WHERE datum_pozajmice >= @od AND datum_pozajmice < DATE_ADD(@do, INTERVAL 1 DAY)",
-                    new MySqlParameter("@od", od),
-                    new MySqlParameter("@do", doDatuma)).Rows[0];
-
-                int ukupno = Convert.ToInt32(zbir["ukupno"]);
-                int vraceno = Convert.ToInt32(zbir["vraceno"]);
-                int aktivno = Convert.ToInt32(zbir["aktivno"]);
-                int kasni = Convert.ToInt32(zbir["kasni"]);
-
-                _lblUkupnoIzvestaj.Text = ukupno.ToString("N0");
-                _lblVracenoIzvestaj.Text = vraceno.ToString("N0");
-                _lblAktivnoIzvestaj.Text = aktivno.ToString("N0");
-                _lblKasniIzvestaj.Text = kasni.ToString("N0");
-
-                double stopaVracanja = ukupno == 0 ? 0 : 100.0 * vraceno / ukupno;
-                double stopaKasnjenja = ukupno == 0 ? 0 : 100.0 * kasni / ukupno;
-                double meseci = Math.Max(1, (doDatuma - od).TotalDays / 30.4375 + 1.0 / 30.4375);
-                _lblStopaVracanja.Text = stopaVracanja.ToString("0.0") + "%";
-                _lblStopaKasnjenja.Text = stopaKasnjenja.ToString("0.0") + "%";
-                _lblProsekMesecno.Text = (ukupno / meseci).ToString("0.0");
-
-                // Za izabrane periode prikazujemo mesečni trend.
-                string format = "%Y-%m";
-                DataTable trend = Upit(@"
-                    SELECT DATE_FORMAT(datum_pozajmice, @format) AS period, COUNT(*) AS broj
-                    FROM pozajmice
-                    WHERE datum_pozajmice >= @od AND datum_pozajmice < DATE_ADD(@do, INTERVAL 1 DAY)
-                    GROUP BY DATE_FORMAT(datum_pozajmice, @format)
-                    ORDER BY period",
-                    new MySqlParameter("@format", format),
-                    new MySqlParameter("@od", od),
-                    new MySqlParameter("@do", doDatuma));
-
-                var mapa = new Dictionary<string, int>();
-                foreach (DataRow red in trend.Rows)
-                    mapa[Convert.ToString(red["period"])] = Convert.ToInt32(red["broj"]);
-
-                var oznake = new List<string>();
-                var brojevi = new List<int>();
-                DateTime mesec = new DateTime(od.Year, od.Month, 1);
-                DateTime poslednji = new DateTime(doDatuma.Year, doDatuma.Month, 1);
-                while (mesec <= poslednji)
-                {
-                    string kljuc = mesec.ToString("yyyy-MM");
-                    oznake.Add(mesec.ToString("MM/yy"));
-                    brojevi.Add(mapa.ContainsKey(kljuc) ? mapa[kljuc] : 0);
-                    mesec = mesec.AddMonths(1);
-                }
-                _grafikPozajmica.Postavi(oznake, brojevi, false);
-
-                DataTable top = Upit(@"
-                    SELECT k.naslov AS naslov, COUNT(p.id) AS broj
-                    FROM pozajmice p
-                    JOIN knjige k ON k.id = p.knjiga_id
-                    WHERE p.datum_pozajmice >= @od AND p.datum_pozajmice < DATE_ADD(@do, INTERVAL 1 DAY)
-                    GROUP BY k.id, k.naslov
-                    ORDER BY broj DESC, k.naslov
-                    LIMIT 7",
-                    new MySqlParameter("@od", od),
-                    new MySqlParameter("@do", doDatuma));
-
-                var naslovi = new List<string>();
-                var pozajmice = new List<int>();
-                foreach (DataRow red in top.Rows)
-                {
-                    naslovi.Add(Convert.ToString(red["naslov"]));
-                    pozajmice.Add(Convert.ToInt32(red["broj"]));
-                }
-                _grafikKnjiga.Postavi(naslovi, pozajmice, true);
-            }
-            catch (MySqlException ex)
-            {
-                MessageBox.Show("Greška pri učitavanju izveštaja: " + ex.Message);
             }
         }
 
@@ -1726,6 +1611,14 @@ namespace biblioteka_vezba
             set { _aktivan = value; Invalidate(); }
         }
 
+        // faktor skaliranja (1 = mala forma), postavlja ga forma
+        private float _skala = 1f;
+        public float Skala
+        {
+            get { return _skala; }
+            set { _skala = value; Invalidate(); }
+        }
+
         private bool _hover;
 
         public NavButton()
@@ -1740,6 +1633,11 @@ namespace biblioteka_vezba
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
 
+        private int P(int v)
+        {
+            return (int)Math.Round(v * _skala);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -1749,19 +1647,19 @@ namespace biblioteka_vezba
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
             if (_aktivan || _hover)
             {
-                using (var path = Zaobljeno.Putanja(r, 8))
+                using (var path = Zaobljeno.Putanja(r, Math.Max(2, P(8))))
                 using (var br = new SolidBrush(_aktivan ? Color.FromArgb(229, 185, 107) : Color.FromArgb(35, 60, 105)))
                     g.FillPath(br, path);
             }
 
             Color boja = _aktivan ? Color.FromArgb(23, 43, 77) : Color.White;
 
-            using (var fi = new Font("Segoe MDL2 Assets", 14f))
-                TextRenderer.DrawText(g, Glyph, fi, new Rectangle(12, 0, 32, Height), boja,
+            using (var fi = new Font("Segoe MDL2 Assets", 14f * _skala))
+                TextRenderer.DrawText(g, Glyph, fi, new Rectangle(P(12), 0, P(32), Height), boja,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
 
-            using (var ft = new Font("Segoe UI", 11.5f, _aktivan ? FontStyle.Bold : FontStyle.Regular))
-                TextRenderer.DrawText(g, Text, ft, new Rectangle(52, 0, Width - 56, Height), boja,
+            using (var ft = new Font("Segoe UI", 11.5f * _skala, _aktivan ? FontStyle.Bold : FontStyle.Regular))
+                TextRenderer.DrawText(g, Text, ft, new Rectangle(P(52), 0, Math.Max(10, Width - P(56)), Height), boja,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
         }
     }
@@ -1795,8 +1693,11 @@ namespace biblioteka_vezba
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            int debljina = 30;
-            int velicina = Math.Min(Width, Height) - debljina - 4;
+            // sve mere prate velicinu panela (180 px = izvorna velicina)
+            float s = Math.Max(0.5f, Math.Min(Width, Height) / 180f);
+
+            int debljina = (int)Math.Round(30 * s);
+            int velicina = Math.Min(Width, Height) - debljina - (int)Math.Round(4 * s);
             var r = new Rectangle((Width - velicina) / 2, (Height - velicina) / 2, velicina, velicina);
             int ukupno = _dostupne + _pozajmljene + _kasnjenja;
 
@@ -1813,10 +1714,12 @@ namespace biblioteka_vezba
 
             int procenat = ukupno > 0 ? (int)Math.Round(100.0 * _dostupne / ukupno) : 0;
             var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
-            using (var f1 = new Font("Segoe UI", 20f, FontStyle.Bold))
-                TextRenderer.DrawText(g, procenat + "%", f1, new Rectangle(0, Height / 2 - 30, Width, 32), Tamna, flags);
-            using (var f2 = new Font("Segoe UI", 11f))
-                TextRenderer.DrawText(g, "Dostupno", f2, new Rectangle(0, Height / 2 + 2, Width, 22), Tamna, flags);
+            using (var f1 = new Font("Segoe UI", 20f * s, FontStyle.Bold))
+                TextRenderer.DrawText(g, procenat + "%", f1,
+                    new Rectangle(0, Height / 2 - (int)(30 * s), Width, (int)(32 * s)), Tamna, flags);
+            using (var f2 = new Font("Segoe UI", 11f * s))
+                TextRenderer.DrawText(g, "Dostupno", f2,
+                    new Rectangle(0, Height / 2 + (int)(2 * s), Width, (int)(22 * s)), Tamna, flags);
         }
 
         private static void Segment(Graphics g, Rectangle r, int debljina, Color boja, ref float start, int vrednost, int ukupno)
@@ -1857,161 +1760,50 @@ namespace biblioteka_vezba
             Color traka = Color.FromArgb(225, 222, 214);
             Color navy = Color.FromArgb(23, 43, 77);
 
+            // sve mere prate velicinu panela (450 x 190 px = izvorna velicina)
+            float s = Math.Max(0.5f, Math.Min(Width / 450f, Height / 190f));
+            Func<int, int> P = v => (int)Math.Round(v * s);
+
+            int zaglavlje = P(28);
+            int red = P(32);
+
             using (var br = new SolidBrush(Color.FromArgb(221, 227, 238)))
-                g.FillRectangle(br, 0, 0, Width, 28);
+                g.FillRectangle(br, 0, 0, Width, zaglavlje);
 
             var fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
-            using (var fb = new Font("Segoe UI", 10f, FontStyle.Bold))
+            using (var fb = new Font("Segoe UI", 10f * s, FontStyle.Bold))
             {
-                TextRenderer.DrawText(g, "Naslov", fb, new Rectangle(8, 0, 150, 28), tamna, fl | TextFormatFlags.Left);
-                TextRenderer.DrawText(g, "Broj pozajmica", fb, new Rectangle(Width - 128, 0, 120, 28), tamna, fl | TextFormatFlags.Right);
+                TextRenderer.DrawText(g, "Naslov", fb, new Rectangle(P(8), 0, P(150), zaglavlje), tamna, fl | TextFormatFlags.Left);
+                TextRenderer.DrawText(g, "Broj pozajmica", fb, new Rectangle(Width - P(128), 0, P(120), zaglavlje), tamna, fl | TextFormatFlags.Right);
             }
 
             int max = 1;
             foreach (int v in _vrednosti) if (v > max) max = v;
 
             int naslovSirina = (int)(Width * 0.34);
-            int barX = naslovSirina + 14;
-            int barSirina = Math.Max(10, Width - barX - 140);
+            int barX = naslovSirina + P(14);
+            int barSirina = Math.Max(10, Width - barX - P(140));
 
-            using (var f = new Font("Segoe UI", 10f))
+            using (var f = new Font("Segoe UI", 10f * s))
             using (var linija = new Pen(traka))
             {
                 for (int i = 0; i < _nazivi.Count; i++)
                 {
-                    int y = 28 + i * 32;
+                    int y = zaglavlje + i * red;
 
-                    TextRenderer.DrawText(g, _nazivi[i], f, new Rectangle(8, y, naslovSirina, 32), tamna,
+                    TextRenderer.DrawText(g, _nazivi[i], f, new Rectangle(P(8), y, naslovSirina, red), tamna,
                         fl | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
 
                     using (var b = new SolidBrush(traka))
-                        g.FillRectangle(b, barX, y + 11, barSirina, 10);
+                        g.FillRectangle(b, barX, y + P(11), barSirina, P(10));
                     int popunjeno = (int)(barSirina * (double)_vrednosti[i] / max);
                     using (var b = new SolidBrush(navy))
-                        g.FillRectangle(b, barX, y + 11, popunjeno, 10);
+                        g.FillRectangle(b, barX, y + P(11), popunjeno, P(10));
 
-                    TextRenderer.DrawText(g, _vrednosti[i].ToString(), f, new Rectangle(Width - 128, y, 120, 32), tamna,
+                    TextRenderer.DrawText(g, _vrednosti[i].ToString(), f, new Rectangle(Width - P(128), y, P(120), red), tamna,
                         fl | TextFormatFlags.Right);
 
-                    g.DrawLine(linija, 0, y + 31, Width, y + 31);
-                }
-            }
-        }
-    }
-
-    // Jednostavan grafikon bez dodatnih biblioteka: linijski ili horizontalni stubicasti.
-    public class ReportChartPanel : Panel
-    {
-        private readonly List<string> _oznake = new List<string>();
-        private readonly List<int> _vrednosti = new List<int>();
-        public string ChartTitle { get; set; } = "";
-        public bool HorizontalBars { get; set; }
-
-        public ReportChartPanel()
-        {
-            DoubleBuffered = true;
-            ResizeRedraw = true;
-            BorderStyle = BorderStyle.FixedSingle;
-        }
-
-        public void Postavi(List<string> oznake, List<int> vrednosti, bool horizontal)
-        {
-            _oznake.Clear();
-            _vrednosti.Clear();
-            _oznake.AddRange(oznake);
-            _vrednosti.AddRange(vrednosti);
-            HorizontalBars = horizontal;
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            Color navy = Color.FromArgb(23, 43, 77);
-            Color zlatna = Color.FromArgb(229, 185, 107);
-            Color tamna = Color.FromArgb(28, 39, 51);
-            Color siva = Color.FromArgb(120, 128, 138);
-            using (var naslovFont = new Font("Segoe UI", 11f, FontStyle.Bold))
-                TextRenderer.DrawText(g, ChartTitle, naslovFont, new Rectangle(14, 8, Width - 28, 28),
-                    tamna, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
-
-            if (_vrednosti.Count == 0)
-            {
-                using (var f = new Font("Segoe UI", 10f))
-                    TextRenderer.DrawText(g, "Nema podataka za izabrani period.", f,
-                        new Rectangle(12, 45, Width - 24, Height - 55), siva,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                return;
-            }
-
-            int max = Math.Max(1, _vrednosti.Max());
-            if (HorizontalBars)
-            {
-                int y0 = 48;
-                int redVisina = Math.Max(27, (Height - 62) / Math.Max(1, _vrednosti.Count));
-                int labelW = Math.Min(145, Width / 2);
-                int barX = labelW + 12;
-                int barW = Math.Max(20, Width - barX - 36);
-                using (var f = new Font("Segoe UI", 8.5f))
-                using (var fb = new Font("Segoe UI", 8.5f, FontStyle.Bold))
-                {
-                    for (int i = 0; i < _vrednosti.Count; i++)
-                    {
-                        int y = y0 + i * redVisina;
-                        TextRenderer.DrawText(g, _oznake[i], f, new Rectangle(10, y, labelW, redVisina - 2),
-                            tamna, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
-                        using (var bg = new SolidBrush(Color.FromArgb(228, 225, 218)))
-                            g.FillRectangle(bg, barX, y + 8, barW, 11);
-                        int fill = (int)(barW * (double)_vrednosti[i] / max);
-                        using (var fg = new SolidBrush(i == 0 ? zlatna : navy))
-                            g.FillRectangle(fg, barX, y + 8, fill, 11);
-                        TextRenderer.DrawText(g, _vrednosti[i].ToString(), fb,
-                            new Rectangle(Width - 34, y, 28, redVisina - 2), tamna,
-                            TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
-                    }
-                }
-            }
-            else
-            {
-                int left = 42, right = 16, top = 52, bottom = 42;
-                int chartW = Math.Max(20, Width - left - right);
-                int chartH = Math.Max(20, Height - top - bottom);
-                int n = _vrednosti.Count;
-                using (var gridPen = new Pen(Color.FromArgb(225, 222, 214)))
-                using (var linePen = new Pen(navy, 2.5f))
-                using (var pointBrush = new SolidBrush(zlatna))
-                using (var f = new Font("Segoe UI", 8f))
-                {
-                    for (int i = 0; i <= 4; i++)
-                    {
-                        int y = top + chartH - chartH * i / 4;
-                        g.DrawLine(gridPen, left, y, left + chartW, y);
-                        int value = max * i / 4;
-                        TextRenderer.DrawText(g, value.ToString(), f, new Rectangle(2, y - 8, 34, 16),
-                            siva, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-                    }
-
-                    PointF[] points = new PointF[n];
-                    for (int i = 0; i < n; i++)
-                    {
-                        float x = n == 1 ? left + chartW / 2f : left + chartW * i / (float)(n - 1);
-                        float y = top + chartH - chartH * _vrednosti[i] / (float)max;
-                        points[i] = new PointF(x, y);
-                    }
-                    if (n > 1) g.DrawLines(linePen, points);
-                    for (int i = 0; i < n; i++)
-                    {
-                        g.FillEllipse(pointBrush, points[i].X - 4, points[i].Y - 4, 8, 8);
-                        int korak = n > 18 ? 3 : n > 10 ? 2 : 1;
-                        if (i % korak == 0 || i == n - 1)
-                        {
-                            Rectangle r = new Rectangle((int)points[i].X - 24, top + chartH + 7, 48, 25);
-                            TextRenderer.DrawText(g, _oznake[i], f, r, tamna,
-                                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
-                        }
-                    }
+                    g.DrawLine(linija, 0, y + red - 1, Width, y + red - 1);
                 }
             }
         }
