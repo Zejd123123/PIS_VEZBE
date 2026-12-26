@@ -57,9 +57,8 @@ namespace biblioteka_vezba
 
         // ostale stranice
         private DataGridView _gridKorisnici, _gridKnjige, _gridPozajmice, _gridZahtevi;
-        private TextBox _txtNaslov, _txtAutor;
+        private TextBox _txtNaslov, _txtAutor, _txtKategorija;
         private NumericUpDown _numGodina, _numKolicina;
-        private ComboBox _cmbKategorija;
         private CheckBox _chkAktivne, _chkCekanje;
 
         // pretraga na stranici Korisnici
@@ -76,7 +75,7 @@ namespace biblioteka_vezba
         public FrmAdmin()
         {
             InitializeComponent();
-            Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
             // login otvara ovu formu samo za admina, ovo je dodatna zastita
             if (Sesija.Uloga != "admin")
@@ -103,7 +102,6 @@ namespace biblioteka_vezba
             ZapamtiDizajn(_pnlSide);
             ZapamtiDizajn(_okvir);
 
-            UcitajKategorije();
             _spremno = true;
             Prikazi(0);
             OsveziSve();
@@ -611,7 +609,7 @@ namespace biblioteka_vezba
                 Font = new Font("Segoe UI", 10f),
                 ForeColor = Siva,
                 AutoSize = true,
-                Location = new Point(24, 64)
+                Location = new Point(24, 69)
             };
             p.Controls.Add(_lblBrojKorisnika);
 
@@ -621,14 +619,39 @@ namespace biblioteka_vezba
                 Font = new Font("Segoe UI", 9.5f),
                 ForeColor = Siva,
                 AutoSize = true,
-                Location = new Point(630, 65)
+                Location = new Point(200, 70)
             });
 
-            _gridKorisnici = NapraviGrid(20, 88, 960, 528, false);
+            // brisanje izabranog korisnika (Delete na tastaturi radi isto)
+            var btnObrisi = new RoundedButton
+            {
+                Text = "Obriši korisnika",
+                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+                ForeColor = Crvena,
+                FillColor = Color.FromArgb(253, 252, 250),
+                HoverColor = Color.FromArgb(253, 232, 232),
+                BorderColor = Crvena,
+                BorderWidth = 2,
+                Location = new Point(770, 60),
+                Size = new Size(210, 34),
+                Radius = 10
+            };
+            btnObrisi.Click += (s, e) => ObrisiKorisnika();
+            p.Controls.Add(btnObrisi);
+
+            _gridKorisnici = NapraviGrid(20, 100, 960, 516, false);
             _gridKorisnici.CellDoubleClick += (s, e) =>
             {
                 if (e.RowIndex < 0) return;
                 OtvoriIstoriju(Convert.ToInt32(_gridKorisnici.Rows[e.RowIndex].Cells["id"].Value));
+            };
+            _gridKorisnici.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Delete)
+                {
+                    e.Handled = true;
+                    ObrisiKorisnika();
+                }
             };
             p.Controls.Add(_gridKorisnici);
         }
@@ -681,13 +704,15 @@ namespace biblioteka_vezba
                 Maximum = 1000,
                 Value = 1
             };
-            _cmbKategorija = new ComboBox
+
+            // kategorija se unosi rucno; ako ne postoji, pravi se nova
+            _txtKategorija = new TextBox
             {
                 Font = new Font("Segoe UI", 11f),
                 Location = new Point(614, 58),
-                Width = 160,
-                DropDownStyle = ComboBoxStyle.DropDownList
+                Width = 160
             };
+            _txtKategorija.HandleCreated += (s, a) => _txtKategorija.SetPlaceholder("Npr. Roman");
 
             var btnDodaj = new RoundedButton
             {
@@ -706,7 +731,7 @@ namespace biblioteka_vezba
             forma.Controls.Add(_txtAutor);
             forma.Controls.Add(_numGodina);
             forma.Controls.Add(_numKolicina);
-            forma.Controls.Add(_cmbKategorija);
+            forma.Controls.Add(_txtKategorija);
             forma.Controls.Add(btnDodaj);
             p.Controls.Add(forma);
 
@@ -1121,20 +1146,6 @@ namespace biblioteka_vezba
             }
         }
 
-        private void UcitajKategorije()
-        {
-            try
-            {
-                _cmbKategorija.DisplayMember = "naziv";
-                _cmbKategorija.ValueMember = "id";
-                _cmbKategorija.DataSource = Upit("SELECT id, naziv FROM kategorije ORDER BY naziv");
-            }
-            catch (MySqlException ex)
-            {
-                MessageBox.Show("Greška sa bazom: " + ex.Message);
-            }
-        }
-
         private void UcitajPocetnu()
         {
             DataRow s = Upit(@"
@@ -1457,36 +1468,154 @@ namespace biblioteka_vezba
         {
             string naslov = _txtNaslov.Text.Trim();
             string autor = _txtAutor.Text.Trim();
+            string kategorija = _txtKategorija.Text.Trim();
 
-            if (naslov == "" || autor == "" || _cmbKategorija.SelectedValue == null)
+            if (naslov == "" || autor == "" || kategorija == "")
             {
-                MessageBox.Show("Unesi naslov, autora i izaberi kategoriju.");
+                MessageBox.Show("Unesi naslov, autora i kategoriju.");
                 return;
             }
 
-            string sql = @"INSERT INTO knjige (naslov, autor, godina_izdanja, kolicina, kategorija_id)
-                           VALUES (@naslov, @autor, @godina, @kolicina, @kat)";
+            bool novaKategorija = false;
 
             try
             {
                 using (var conn = new MySqlConnection(Db.ConnStr))
-                using (var cmd = new MySqlCommand(sql, conn))
                 {
-                    cmd.Parameters.AddWithValue("@naslov", naslov);
-                    cmd.Parameters.AddWithValue("@autor", autor);
-                    cmd.Parameters.AddWithValue("@godina", (int)_numGodina.Value);
-                    cmd.Parameters.AddWithValue("@kolicina", (int)_numKolicina.Value);
-                    cmd.Parameters.AddWithValue("@kat", Convert.ToInt32(_cmbKategorija.SelectedValue));
                     conn.Open();
-                    cmd.ExecuteNonQuery();
+
+                    // kategorija i knjiga se upisuju zajedno, da ne ostane nova kategorija bez knjige
+                    using (var tx = conn.BeginTransaction())
+                    {
+                        // 1) trazi se kategorija sa tim nazivom (velika i mala slova se ne razlikuju)
+                        int kategorijaId;
+                        using (var cmd = new MySqlCommand(
+                            "SELECT id FROM kategorije WHERE naziv = @naziv LIMIT 1", conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("@naziv", kategorija);
+                            object rezultat = cmd.ExecuteScalar();
+
+                            if (rezultat != null)
+                            {
+                                kategorijaId = Convert.ToInt32(rezultat);
+                            }
+                            else
+                            {
+                                // 2) ne postoji, pa se pravi nova
+                                using (var ins = new MySqlCommand(
+                                    "INSERT INTO kategorije (naziv) VALUES (@naziv)", conn, tx))
+                                {
+                                    ins.Parameters.AddWithValue("@naziv", kategorija);
+                                    ins.ExecuteNonQuery();
+                                    kategorijaId = (int)ins.LastInsertedId;
+                                }
+                                novaKategorija = true;
+                            }
+                        }
+
+                        // 3) upis knjige
+                        using (var cmd = new MySqlCommand(
+                            @"INSERT INTO knjige (naslov, autor, godina_izdanja, kolicina, kategorija_id)
+                              VALUES (@naslov, @autor, @godina, @kolicina, @kat)", conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("@naslov", naslov);
+                            cmd.Parameters.AddWithValue("@autor", autor);
+                            cmd.Parameters.AddWithValue("@godina", (int)_numGodina.Value);
+                            cmd.Parameters.AddWithValue("@kolicina", (int)_numKolicina.Value);
+                            cmd.Parameters.AddWithValue("@kat", kategorijaId);
+                            cmd.ExecuteNonQuery();
+                        }
+
+                        tx.Commit();
+                    }
                 }
 
                 _txtNaslov.Clear();
                 _txtAutor.Clear();
+                _txtKategorija.Clear();
                 _numKolicina.Value = 1;
                 _txtNaslov.Focus();
                 OsveziSve();
-                MessageBox.Show("Knjiga je dodata.");
+
+                MessageBox.Show(novaKategorija
+                    ? "Knjiga je dodata. Napravljena je i nova kategorija „" + kategorija + "“."
+                    : "Knjiga je dodata.");
+            }
+            catch (MySqlException ex)
+            {
+                MessageBox.Show("Greška sa bazom: " + ex.Message);
+            }
+        }
+
+        // brise izabranog korisnika; njegov nalog vise ne postoji, pa se prijava sa njim odbija
+        private void ObrisiKorisnika()
+        {
+            if (_gridKorisnici.CurrentRow == null)
+            {
+                MessageBox.Show("Izaberi korisnika iz tabele.");
+                return;
+            }
+
+            DataGridViewRow red = _gridKorisnici.CurrentRow;
+            int id = Convert.ToInt32(red.Cells["id"].Value);
+            string ime = Convert.ToString(red.Cells["Ime"].Value) + " " + Convert.ToString(red.Cells["Prezime"].Value);
+            string uloga = Convert.ToString(red.Cells["Uloga"].Value);
+            int nevracene = Convert.ToInt32(red.Cells["Aktivne"].Value);
+
+            if (id == Sesija.Id)
+            {
+                MessageBox.Show("Ne možeš da obrišeš nalog sa kojim si trenutno prijavljen.",
+                    "Brisanje nije moguće", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (uloga == "admin")
+            {
+                MessageBox.Show("Admin nalozi se ne brišu odavde.",
+                    "Brisanje nije moguće", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (nevracene > 0)
+            {
+                MessageBox.Show(
+                    "Korisnik „" + ime + "“ ima nevraćenih knjiga: " + nevracene + ".\n\n" +
+                    "Prvo ih označi kao vraćene na stranici Pozajmice, pa ga onda obriši.",
+                    "Brisanje nije moguće", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var odgovor = MessageBox.Show(
+                "Da li sigurno želiš da obrišeš korisnika „" + ime + "“?\n\n" +
+                "Nalog se briše trajno, zajedno sa istorijom njegovih pozajmica i zahtevima. " +
+                "Korisnik se više neće moći prijaviti.",
+                "Brisanje korisnika", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (odgovor != DialogResult.Yes) return;
+
+            try
+            {
+                int obrisano;
+                using (var conn = new MySqlConnection(Db.ConnStr))
+                using (var cmd = new MySqlCommand(@"
+                    DELETE FROM korisnici
+                    WHERE id = @id AND uloga = 'korisnik'
+                      AND NOT EXISTS (SELECT 1 FROM pozajmice WHERE korisnik_id = @id AND datum_vracanja IS NULL)", conn))
+                {
+                    cmd.Parameters.AddWithValue("@id", id);
+                    conn.Open();
+                    obrisano = cmd.ExecuteNonQuery();
+                }
+
+                if (obrisano == 0)
+                {
+                    MessageBox.Show("Korisnik nije obrisan. Moguće da je već obrisan ili ima nevraćene knjige.");
+                }
+                else
+                {
+                    MessageBox.Show("Korisnik „" + ime + "“ je obrisan i više ne može da se prijavi.");
+                }
+
+                OsveziSve();
             }
             catch (MySqlException ex)
             {
